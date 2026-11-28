@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import { CHECKLIST, FORMATS, RECS } from '@/components/ReportForm'
 
 const CONF = 'cisma-2027'
 
@@ -16,12 +17,14 @@ type Assignment = { id: string; submission_id: string; reviewer_id: string }
 type Review = {
   id: string; assignment_id: string; score_topic: number; score_research: number; score_design: number
   score_clarity: number; recommendation: string; comments: string | null
+  score_theory: number | null; score_impact: number | null; checklist: Record<string, string> | null
+  strengths: string | null; improvements: string | null; preferred_format: string | null
 }
 type Decision = { submission_id: string; decision: string; note: string | null; released: boolean }
 type Reviewer = { id: string; full_name: string | null; email: string | null }
 type Flow = 'new' | 'waiting' | 'ready' | 'decided'
 
-const REC: Record<string, string> = { accept: 'Accept', accept_if_space: 'Accept if space', reject: 'Reject' }
+const REC: Record<string, string> = Object.fromEntries(RECS.map((r) => [r.v, r.l]))
 const DEC = [
   { v: 'accepted_oral', l: 'Accepted (oral)' },
   { v: 'accepted_poster', l: 'Accepted (poster)' },
@@ -37,6 +40,14 @@ const FLOW: { v: Flow; l: string }[] = [
 const refLabel = (n: number) => `CISMA2027-${String(n).padStart(4, '0')}`
 const sorted = (a: Author[]) => [...a].sort((x, y) => x.position - y.position)
 const avgOf = (r: Review) => ((r.score_topic + r.score_research + r.score_design + r.score_clarity) / 4).toFixed(2)
+const isNew = (r: Review) => r.score_theory != null && r.score_impact != null
+const totalOf = (r: Review) =>
+  r.score_topic + r.score_research + (r.score_theory ?? 0) + r.score_design + r.score_clarity + (r.score_impact ?? 0)
+const SCORE_KEYS = [
+  { k: 'score_topic', l: 'Relevance' }, { k: 'score_research', l: 'Originality' },
+  { k: 'score_theory', l: 'Theory' }, { k: 'score_design', l: 'Method' },
+  { k: 'score_clarity', l: 'Writing' }, { k: 'score_impact', l: 'Impact' },
+] as const
 const inputClass =
   'rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 focus:border-cisma-blue focus:outline-none focus:ring-1 focus:ring-cisma-blue'
 
@@ -260,14 +271,51 @@ export default function ExaminerPage() {
                                   </span>
                                 )}
                               </div>
-                              {r && (
-                                <div className="mt-3 text-sm text-neutral-700">
-                                  <p>
-                                    Topic {r.score_topic} &middot; Research {r.score_research} &middot; Design {r.score_design} &middot; Clarity {r.score_clarity}
-                                    {' '}&middot; <strong>Average {avgOf(r)}</strong>
-                                  </p>
-                                  <p className="mt-1">Recommendation: <strong>{REC[r.recommendation] ?? r.recommendation}</strong></p>
-                                  {r.comments && <p className="mt-2 whitespace-pre-line text-neutral-600">{r.comments}</p>}
+                                                            {r && (
+                                <div className="mt-3 space-y-3 text-sm text-neutral-700">
+                                  {isNew(r) ? (
+                                    <p>
+                                      {SCORE_KEYS.map((x) => `${x.l} ${r[x.k]}`).join(' · ')}
+                                      {' '}&middot; <strong>Total {totalOf(r)} / 36</strong>
+                                    </p>
+                                  ) : (
+                                    <p>
+                                      Topic {r.score_topic} &middot; Research {r.score_research} &middot; Design {r.score_design} &middot; Clarity {r.score_clarity}
+                                      {' '}&middot; <strong>Average {avgOf(r)}</strong>
+                                    </p>
+                                  )}
+                                  <p>Recommendation: <strong>{REC[r.recommendation] ?? r.recommendation}</strong></p>
+                                  {r.preferred_format && (
+                                    <p>Preferred format: <strong>{FORMATS.find((f) => f.v === r.preferred_format)?.l ?? r.preferred_format}</strong></p>
+                                  )}
+                                  {r.checklist && (
+                                    <div>
+                                      <p className="font-semibold text-neutral-900">Quick assessment checklist</p>
+                                      <ul className="mt-1 grid gap-x-6 sm:grid-cols-2">
+                                        {CHECKLIST.map((c) => (
+                                          <li key={c.k}>{r.checklist?.[c.k] === 'yes' ? '✓' : '✗'} {c.l}</li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+                                  {r.strengths && (
+                                    <div>
+                                      <p className="font-semibold text-neutral-900">Strengths</p>
+                                      <p className="whitespace-pre-line text-neutral-600">{r.strengths}</p>
+                                    </div>
+                                  )}
+                                  {r.improvements && (
+                                    <div>
+                                      <p className="font-semibold text-neutral-900">Areas for improvement</p>
+                                      <p className="whitespace-pre-line text-neutral-600">{r.improvements}</p>
+                                    </div>
+                                  )}
+                                  {r.comments && (
+                                    <div>
+                                      <p className="font-semibold text-neutral-900">{isNew(r) ? 'Additional comments' : 'Comments'}</p>
+                                      <p className="whitespace-pre-line text-neutral-600">{r.comments}</p>
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>

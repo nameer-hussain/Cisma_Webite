@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import ReportForm, { CHECKLIST, CRITERIA, EMPTY_REPORT, type ReportValues } from '@/components/ReportForm'
 
 const CONF = 'cisma-2027'
 
@@ -16,41 +17,24 @@ type Assignment = { id: string; submission_id: string; reviewer_id: string; crea
 type Review = {
   id: string; assignment_id: string; score_topic: number; score_research: number; score_design: number
   score_clarity: number; recommendation: string; comments: string | null
+  score_theory: number | null; score_impact: number | null; checklist: Record<string, string> | null
+  strengths: string | null; improvements: string | null; preferred_format: string | null
 }
-type Form = { topic: string; research: string; design: string; clarity: string; rec: string; comments: string }
 
-const EMPTY: Form = { topic: '', research: '', design: '', clarity: '', rec: '', comments: '' }
-const RECS = [
-  { v: 'accept', l: 'Accept' },
-  { v: 'accept_if_space', l: 'Accept if space' },
-  { v: 'reject', l: 'Reject' },
-]
 const refLabel = (n: number) => `CISMA2027-${String(n).padStart(4, '0')}`
 const sorted = (a: Author[]) => [...a].sort((x, y) => x.position - y.position)
-const inputClass =
-  'w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 focus:border-cisma-blue focus:outline-none focus:ring-1 focus:ring-cisma-blue'
 
-const fromReview = (r: Review | undefined): Form =>
+const fromReview = (r: Review | undefined): ReportValues =>
   r
     ? {
-        topic: String(r.score_topic), research: String(r.score_research), design: String(r.score_design),
-        clarity: String(r.score_clarity), rec: r.recommendation, comments: r.comments ?? '',
+        topic: String(r.score_topic), research: String(r.score_research),
+        theory: r.score_theory ? String(r.score_theory) : '',
+        design: String(r.score_design), clarity: String(r.score_clarity),
+        impact: r.score_impact ? String(r.score_impact) : '',
+        chk: r.checklist ?? {}, strengths: r.strengths ?? '', improvements: r.improvements ?? '',
+        rec: r.recommendation, format: r.preferred_format ?? '', comments: r.comments ?? '',
       }
-    : EMPTY
-
-function Score({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  return (
-    <div>
-      <label className="mb-1 block text-xs text-neutral-500">{label}</label>
-      <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">Choose...</option>
-        {[1, 2, 3, 4, 5, 6].map((n) => (
-          <option key={n} value={String(n)}>{n}{n === 1 ? ' (poor)' : n === 6 ? ' (excellent)' : ''}</option>
-        ))}
-      </select>
-    </div>
-  )
-}
+    : EMPTY_REPORT
 
 export default function ReviewerPage() {
   const router = useRouter()
@@ -60,9 +44,14 @@ export default function ReviewerPage() {
   const [subs, setSubs] = useState<Record<string, Sub>>({})
   const [reviews, setReviews] = useState<Record<string, Review>>({})
   const [tracks, setTracks] = useState<Record<string, string>>({})
-  const [forms, setForms] = useState<Record<string, Form>>({})
+  const [forms, setForms] = useState<Record<string, ReportValues>>({})
   const [open, setOpen] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+
+  const show = (m: { type: 'ok' | 'err'; text: string }) => {
+    setMsg(m)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   const load = useCallback(async (userId: string) => {
     const supabase = createClient()
@@ -99,21 +88,32 @@ export default function ReviewerPage() {
     })()
   }, [router, load])
 
-  const setField = (id: string, k: keyof Form, v: string) =>
-    setForms((p) => ({ ...p, [id]: { ...(p[id] ?? EMPTY), [k]: v } }))
+  const patchForm = (id: string, patch: Partial<ReportValues>) =>
+    setForms((p) => ({ ...p, [id]: { ...(p[id] ?? EMPTY_REPORT), ...patch } }))
 
   async function save(a: Assignment) {
-    const f = forms[a.id] ?? EMPTY
-    if (!f.topic || !f.research || !f.design || !f.clarity || !f.rec)
-      return setMsg({ type: 'err', text: 'Please give all four scores and a recommendation.' })
-    const { error } = await createClient().rpc('submit_review', {
-      p_assignment: a.id, p_topic: Number(f.topic), p_research: Number(f.research),
-      p_design: Number(f.design), p_clarity: Number(f.clarity), p_recommendation: f.rec, p_comments: f.comments,
+    const f = forms[a.id] ?? EMPTY_REPORT
+    const complete =
+      CRITERIA.every((c) => f[c.k]) &&
+      CHECKLIST.every((c) => f.chk[c.k]) &&
+      f.strengths.trim() && f.improvements.trim() && f.rec && f.format
+    if (!complete)
+      return show({
+        type: 'err',
+        text: 'Please give all six scores, answer every checklist item, fill in Strengths and Areas for Improvement, and choose a recommendation and a preferred format.',
+      })
+    const { error } = await createClient().rpc('submit_review_v2', {
+      p_assignment: a.id,
+      p_topic: Number(f.topic), p_research: Number(f.research), p_theory: Number(f.theory),
+      p_design: Number(f.design), p_clarity: Number(f.clarity), p_impact: Number(f.impact),
+      p_checklist: f.chk,
+      p_strengths: f.strengths, p_improvements: f.improvements,
+      p_recommendation: f.rec, p_format: f.format, p_comments: f.comments,
     })
-    if (error) return setMsg({ type: 'err', text: error.message })
+    if (error) return show({ type: 'err', text: error.message })
     const { data: em, error: emErr } = await createClient().functions.invoke('send-review-email', { body: { event: 'report_in', assignment_id: a.id } })
     const note = emErr ? ' The email to the section editor could not be sent.' : em?.ok ? ' The section editor was notified by email.' : ''
-    setMsg({ type: 'ok', text: `Your report was saved.${note}` })
+    show({ type: 'ok', text: `Your report was saved.${note}` })
     await load(uid)
   }
 
@@ -148,11 +148,8 @@ export default function ReviewerPage() {
             const s = subs[a.submission_id]
             const au = sorted(s.submission_authors ?? [])
             const rep = reviews[a.id]
-            const f = forms[a.id] ?? EMPTY
+            const f = forms[a.id] ?? EMPTY_REPORT
             const isOpen = open === a.id
-            const avg = [f.topic, f.research, f.design, f.clarity].every(Boolean)
-              ? ([f.topic, f.research, f.design, f.clarity].reduce((x, y) => x + Number(y), 0) / 4).toFixed(2)
-              : null
             return (
               <div key={a.id} className="rounded-2xl border border-gray-100 bg-white">
                 <button onClick={() => setOpen(isOpen ? null : a.id)} className="flex w-full flex-wrap items-start justify-between gap-3 p-5 text-left">
@@ -191,31 +188,15 @@ export default function ReviewerPage() {
                       </ul>
                     </div>
 
-                    <div className="rounded-xl bg-slate-50 p-4">
-                      <p className="font-semibold text-neutral-900">Your report</p>
-                      <p className="mt-1 text-xs text-neutral-500">Scores: 1 (poor) to 6 (excellent). Authors do not see your name or your report.</p>
-                      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                        <Score label="Appropriateness and importance of the topic" value={f.topic} onChange={(v) => setField(a.id, 'topic', v)} />
-                        <Score label="Original research with a theoretical basis" value={f.research} onChange={(v) => setField(a.id, 'research', v)} />
-                        <Score label="Research design or conceptual framework" value={f.design} onChange={(v) => setField(a.id, 'design', v)} />
-                        <Score label="Organization and clarity of the abstract" value={f.clarity} onChange={(v) => setField(a.id, 'clarity', v)} />
-                      </div>
-                      {avg && <p className="mt-3 text-sm text-neutral-700">Overall score (average): <strong>{avg}</strong></p>}
-                      <div className="mt-4">
-                        <label className="mb-1 block text-xs text-neutral-500">Recommendation</label>
-                        <select className={inputClass} value={f.rec} onChange={(e) => setField(a.id, 'rec', e.target.value)}>
-                          <option value="">Choose...</option>
-                          {RECS.map((r) => <option key={r.v} value={r.v}>{r.l}</option>)}
-                        </select>
-                      </div>
-                      <div className="mt-4">
-                        <label className="mb-1 block text-xs text-neutral-500">Comments (for the section editor)</label>
-                        <textarea className={inputClass} rows={5} value={f.comments} onChange={(e) => setField(a.id, 'comments', e.target.value)} />
-                      </div>
-                      <button onClick={() => save(a)} className="mt-4 rounded-md bg-black px-6 py-2.5 text-sm font-bold text-white hover:bg-neutral-700">
-                        {rep ? 'Update report' : 'Submit report'}
-                      </button>
-                    </div>
+                    <ReportForm
+                      formId={a.id}
+                      submissionId={refLabel(s.ref_no)}
+                      track={tracks[s.track_id ?? ''] || undefined}
+                      values={f}
+                      onChange={(patch) => patchForm(a.id, patch)}
+                      onSubmit={() => save(a)}
+                      isUpdate={!!rep}
+                    />
                   </div>
                 )}
               </div>
