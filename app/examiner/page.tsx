@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import { CHECKLIST, FORMATS, RECS } from '@/components/ReportForm'
 
 const CONF = 'cisma-2027'
 
@@ -16,12 +17,15 @@ type Assignment = { id: string; submission_id: string; reviewer_id: string }
 type Review = {
   id: string; assignment_id: string; score_topic: number; score_research: number; score_design: number
   score_clarity: number; recommendation: string; comments: string | null
+  score_theory: number | null; score_impact: number | null; checklist: Record<string, string> | null
+  strengths: string | null; improvements: string | null; preferred_format: string | null
 }
 type Decision = { submission_id: string; decision: string; note: string | null; released: boolean }
 type Reviewer = { id: string; full_name: string | null; email: string | null }
+type Invite = { id: string; submission_id: string; email: string; created_at: string }
 type Flow = 'new' | 'waiting' | 'ready' | 'decided'
 
-const REC: Record<string, string> = { accept: 'Accept', accept_if_space: 'Accept if space', reject: 'Reject' }
+const REC: Record<string, string> = Object.fromEntries(RECS.map((r) => [r.v, r.l]))
 const DEC = [
   { v: 'accepted_oral', l: 'Accepted (oral)' },
   { v: 'accepted_poster', l: 'Accepted (poster)' },
@@ -37,6 +41,14 @@ const FLOW: { v: Flow; l: string }[] = [
 const refLabel = (n: number) => `CISMA2027-${String(n).padStart(4, '0')}`
 const sorted = (a: Author[]) => [...a].sort((x, y) => x.position - y.position)
 const avgOf = (r: Review) => ((r.score_topic + r.score_research + r.score_design + r.score_clarity) / 4).toFixed(2)
+const isNew = (r: Review) => r.score_theory != null && r.score_impact != null
+const totalOf = (r: Review) =>
+  r.score_topic + r.score_research + (r.score_theory ?? 0) + r.score_design + r.score_clarity + (r.score_impact ?? 0)
+const SCORE_KEYS = [
+  { k: 'score_topic', l: 'Relevance' }, { k: 'score_research', l: 'Originality' },
+  { k: 'score_theory', l: 'Theory' }, { k: 'score_design', l: 'Method' },
+  { k: 'score_clarity', l: 'Writing' }, { k: 'score_impact', l: 'Impact' },
+] as const
 const inputClass =
   'rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 focus:border-cisma-blue focus:outline-none focus:ring-1 focus:ring-cisma-blue'
 
@@ -50,6 +62,8 @@ export default function ExaminerPage() {
   const [reviews, setReviews] = useState<Review[]>([])
   const [decisions, setDecisions] = useState<Decision[]>([])
   const [reviewers, setReviewers] = useState<Reviewer[]>([])
+  const [invites, setInvites] = useState<Invite[]>([])
+  const [inviteEmail, setInviteEmail] = useState<Record<string, string>>({})
   const [open, setOpen] = useState<string | null>(null)
   const [pick, setPick] = useState<Record<string, string>>({})
   const [dform, setDform] = useState<Record<string, { decision: string; note: string }>>({})
@@ -59,7 +73,7 @@ export default function ExaminerPage() {
 
   const load = useCallback(async (userId: string) => {
     const supabase = createClient()
-    const [s, t, te, a, r, d, rv] = await Promise.all([
+    const [s, t, te, a, r, d, rv, iv] = await Promise.all([
       supabase.from('submissions').select('*, submission_authors(*)').eq('conference_slug', CONF).order('ref_no'),
       supabase.from('tracks').select('id, name').eq('conference_slug', CONF),
       supabase.from('track_examiners').select('track_id, examiner_id'),
@@ -67,6 +81,7 @@ export default function ExaminerPage() {
       supabase.from('reviews').select('*'),
       supabase.from('submission_decisions').select('submission_id, decision, note, released'),
       supabase.rpc('list_reviewers'),
+      supabase.from('reviewer_invites').select('id, submission_id, email, created_at').is('claimed_at', null),
     ])
     if (s.error) setMsg({ type: 'err', text: s.error.message })
     const decs = (d.data ?? []) as Decision[]
@@ -77,6 +92,7 @@ export default function ExaminerPage() {
     setReviews((r.data ?? []) as Review[])
     setDecisions(decs)
     setReviewers((rv.data ?? []) as Reviewer[])
+    setInvites((iv.data ?? []) as Invite[])
     setDform((prev) => {
       const next = { ...prev }
       for (const x of decs) if (!next[x.submission_id]) next[x.submission_id] = { decision: x.decision, note: x.note ?? '' }
@@ -148,6 +164,39 @@ export default function ExaminerPage() {
   const unassign = (a: Assignment) => {
     if (!window.confirm('Take this abstract back from the reviewer?')) return
     return run(() => createClient().rpc('unassign_reviewer', { p_assignment: a.id }), 'Reviewer removed.')
+  }
+  const invite = async (s: Sub) => {
+    const email = (inviteEmail[s.id] ?? '').trim().toLowerCase()
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return setMsg({ type: 'err', text: 'Please enter a valid email address.' })
+    if (!window.confirm(`Invite ${email} to review ${refLabel(s.ref_no)}? An email will be sent to this address.`)) return
+    const supabase = createClient()
+    const { data, error } = await supabase.rpc('invite_reviewer', { p_submission: s.id, p_email: email })
+    if (error) return setMsg({ type: 'err', text: error.message })
+    const res = (data ?? {}) as { status?: string; assignment_id?: string | null; invite_id?: string | null; made_reviewer?: boolean }
+    let text = ''
+    if (res.status === 'assigned') {
+      if (!res.assignment_id) {
+        text = 'This person already has this abstract.'
+      } else {
+        const { data: em, error: emErr } = await supabase.functions.invoke('send-review-email', { body: { event: 'assigned', assignment_id: res.assignment_id, welcome: !!res.made_reviewer } })
+        const note = emErr ? ' The email could not be sent.' : em?.ok ? ' An email was sent to them.' : ''
+        text = `${email} ${res.made_reviewer ? 'is now a CISMA reviewer and ' : ''}has received the abstract.${note}`
+      }
+    } else if (!res.invite_id) {
+      text = 'This email has already been invited for this abstract.'
+    } else {
+      const { data: em, error: emErr } = await supabase.functions.invoke('send-review-email', { body: { event: 'reviewer_invite', invite_id: res.invite_id } })
+      const note = emErr ? ' The email could not be sent.' : em?.ok ? ' An invitation email was sent.' : ''
+      text = `${email} has no account yet. The abstract will appear on their My reviews page once they create an account with this email.${note}`
+    }
+    setInviteEmail({ ...inviteEmail, [s.id]: '' })
+    setMsg({ type: 'ok', text })
+    const { data: u } = await supabase.auth.getUser()
+    await load(u.user?.id ?? '')
+  }
+  const cancelInvite = (i: Invite) => {
+    if (!window.confirm(`Cancel the invitation for ${i.email}?`)) return
+    return run(() => createClient().rpc('cancel_reviewer_invite', { p_invite: i.id }), 'Invitation cancelled.')
   }
   const decide = (s: Sub) => {
     const f = dform[s.id]
@@ -260,22 +309,69 @@ export default function ExaminerPage() {
                                   </span>
                                 )}
                               </div>
-                              {r && (
-                                <div className="mt-3 text-sm text-neutral-700">
-                                  <p>
-                                    Topic {r.score_topic} &middot; Research {r.score_research} &middot; Design {r.score_design} &middot; Clarity {r.score_clarity}
-                                    {' '}&middot; <strong>Average {avgOf(r)}</strong>
-                                  </p>
-                                  <p className="mt-1">Recommendation: <strong>{REC[r.recommendation] ?? r.recommendation}</strong></p>
-                                  {r.comments && <p className="mt-2 whitespace-pre-line text-neutral-600">{r.comments}</p>}
+                                                            {r && (
+                                <div className="mt-3 space-y-3 text-sm text-neutral-700">
+                                  {isNew(r) ? (
+                                    <p>
+                                      {SCORE_KEYS.map((x) => `${x.l} ${r[x.k]}`).join(' · ')}
+                                      {' '}&middot; <strong>Total {totalOf(r)} / 36</strong>
+                                    </p>
+                                  ) : (
+                                    <p>
+                                      Topic {r.score_topic} &middot; Research {r.score_research} &middot; Design {r.score_design} &middot; Clarity {r.score_clarity}
+                                      {' '}&middot; <strong>Average {avgOf(r)}</strong>
+                                    </p>
+                                  )}
+                                  <p>Recommendation: <strong>{REC[r.recommendation] ?? r.recommendation}</strong></p>
+                                  {r.preferred_format && (
+                                    <p>Preferred format: <strong>{FORMATS.find((f) => f.v === r.preferred_format)?.l ?? r.preferred_format}</strong></p>
+                                  )}
+                                  {r.checklist && (
+                                    <div>
+                                      <p className="font-semibold text-neutral-900">Quick assessment checklist</p>
+                                      <ul className="mt-1 grid gap-x-6 sm:grid-cols-2">
+                                        {CHECKLIST.map((c) => (
+                                          <li key={c.k}>{r.checklist?.[c.k] === 'yes' ? '✓' : '✗'} {c.l}</li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+                                  {r.strengths && (
+                                    <div>
+                                      <p className="font-semibold text-neutral-900">Strengths</p>
+                                      <p className="whitespace-pre-line text-neutral-600">{r.strengths}</p>
+                                    </div>
+                                  )}
+                                  {r.improvements && (
+                                    <div>
+                                      <p className="font-semibold text-neutral-900">Areas for improvement</p>
+                                      <p className="whitespace-pre-line text-neutral-600">{r.improvements}</p>
+                                    </div>
+                                  )}
+                                  {r.comments && (
+                                    <div>
+                                      <p className="font-semibold text-neutral-900">{isNew(r) ? 'Additional comments' : 'Comments'}</p>
+                                      <p className="whitespace-pre-line text-neutral-600">{r.comments}</p>
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>
                           )
                         })}
-                        {!as.length && <p className="text-sm text-neutral-500">No reviewer yet.</p>}
+                        {invites.filter((i) => i.submission_id === s.id).map((i) => (
+                          <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-gray-300 bg-white p-4">
+                            <p className="text-sm text-neutral-700">
+                              <span className="font-semibold text-neutral-900">{i.email}</span>
+                              <span className="text-neutral-500"> &middot; invited, waiting for them to create an account</span>
+                            </p>
+                            {!dec && <button onClick={() => cancelInvite(i)} className="rounded border border-red-300 px-2 py-1 text-xs text-red-700">Cancel</button>}
+                          </div>
+                        ))}
+                        {!as.length && !invites.some((i) => i.submission_id === s.id) && <p className="text-sm text-neutral-500">No reviewer yet.</p>}
                       </div>
                       {!dec && !withdrawn && (
+                        <>
                         <div className="mt-3 flex flex-wrap items-center gap-3">
                           <select className={inputClass} value={pick[s.id] ?? ''} onChange={(e) => setPick({ ...pick, [s.id]: e.target.value })}>
                             <option value="">Choose a reviewer...</option>
@@ -284,6 +380,16 @@ export default function ExaminerPage() {
                           <button onClick={() => assign(s)} className="rounded-md border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50">Send to reviewer</button>
                           {!reviewers.length && <span className="text-xs text-neutral-500">No reviewer accounts yet.</span>}
                         </div>
+                        <div className="mt-4 rounded-xl border border-gray-200 bg-white p-4">
+                          <p className="text-sm font-semibold text-neutral-900">Not in the list? Invite someone by email</p>
+                          <p className="mt-1 text-xs text-neutral-500">They receive an email, become a CISMA reviewer, and see only this abstract. If they have no account yet, they create one with the same email.</p>
+                          <div className="mt-3 flex flex-wrap items-center gap-3">
+                            <input type="email" className={inputClass + ' min-w-[240px] flex-1'} placeholder="reviewer@example.com" value={inviteEmail[s.id] ?? ''}
+                              onChange={(e) => setInviteEmail({ ...inviteEmail, [s.id]: e.target.value })} />
+                            <button onClick={() => invite(s)} className="rounded-md bg-black px-4 py-2 text-sm font-bold text-white hover:bg-neutral-700">Invite and send</button>
+                          </div>
+                        </div>
+                        </>
                       )}
                     </div>
 

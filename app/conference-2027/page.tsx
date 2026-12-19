@@ -1,5 +1,4 @@
 import ConferenceView from "@/components/ConferenceView";
-
 export const metadata = { title: "3rd CISMA International Conference | CISMA" };
 
 export default function ConferencePage() {

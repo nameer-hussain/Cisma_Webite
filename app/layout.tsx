@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import ClaimInvites from "@/components/ClaimInvites";
 
 export const metadata: Metadata = {
   title: "CISMA",
@@ -17,6 +18,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
+        <ClaimInvites />
         <Navbar />
         {children}
         <Footer />
