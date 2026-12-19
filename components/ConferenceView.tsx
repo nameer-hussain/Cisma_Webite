@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import PageView from '@/components/PageView'
 import SubmissionGuide from '@/components/SubmissionGuide'
+import SubmissionCount from "@/components/SubmissionCount";
 
 type Conf = {
   slug: string; name: string; theme: string | null; description: string
@@ -284,7 +285,7 @@ export default function ConferenceView({ slug }: { slug: string }) {
             </ol>
           </Section>
         )}
-
+        <SubmissionCount submitHref="/submit" />
         {/* ---------- Topics ---------- */}
         {tracks.length > 0 && (
           <Section id="topics" title="Topics">

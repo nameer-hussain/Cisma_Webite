@@ -29,7 +29,7 @@ const FALLBACK: MenuItem[] = [
 ];
 
 const PUBLISH_URL =
-  "https://www.degruyterbrill.com/journal/key/csh/html?srsltid=AfmBOooYXr95qYA8GnQTCxM3f7BOsBoTdFeqjIA3v6_Bnd9uK6JesEaz";
+  "https://journal.cisma-corpus.com/index.php/cisma";
 
 export default function Navbar() {
   const pathname = usePathname();

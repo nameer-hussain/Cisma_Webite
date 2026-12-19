@@ -11,7 +11,7 @@ export type PBlock = (
   | { type: "text"; text: string; align?: "center" | "justify" | "left"; bold?: boolean }
   | { type: "image"; src: string; width?: "sm" | "md" | "lg" | "full"; alt?: string }
   | { type: "button"; text: string; href: string }
-  | { type: "people_list"; items: Item[] }
+  | { type: "people_list"; items: Item[]; columns?: 1 | 2 }
   | { type: "people_grid"; items: Item[] }
   | { type: "gallery"; images: { src: string; alt?: string }[]; cols?: 2 | 3 | 4 }
   | { type: "timeline"; items: { title: string; date?: string }[] }
@@ -78,8 +78,37 @@ export function Blocks({ blocks, dark }: { blocks: PBlock[]; dark?: boolean }) {
               <Btn href={b.href} className="rounded-md bg-cisma-navy px-6 py-3 text-sm font-bold text-white hover:bg-cisma-blue">{b.text}</Btn>
             </div>
           );
-        else if (b.type === "people_list")
-          el = (
+        else if (b.type === "people_list") {
+          // only when the block has "columns": 2 in its JSON; every other people list stays as before
+          const two = b.columns === 2;
+          el = two ? (
+            <div className="mx-auto grid max-w-6xl gap-5 md:grid-cols-2">
+              {b.items.map((m, k) => (
+                <div
+                  key={k}
+                  className={`flex items-start gap-5 rounded-xl border p-5 ${dark ? "border-white/20 bg-white/5" : "border-gray-200 bg-white shadow-sm"}`}
+                >
+                  {m.photo && (
+                    <div className="aspect-[4/5] w-24 shrink-0 overflow-hidden rounded-lg bg-gray-100 sm:w-32">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={m.photo} alt={m.name} className="h-full w-full object-cover object-top" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    {m.role && <p className={`mb-1 text-xs font-semibold uppercase tracking-wider ${dark ? "text-white/70" : "text-cisma-blue"}`}>{m.role}</p>}
+                    <h4 className={`mb-3 text-lg font-bold leading-snug ${strong}`}>{m.name}</h4>
+                    {m.bio && (
+                      <div className={`space-y-2 break-words text-sm leading-6 ${dark ? "text-white/80" : "text-gray-600"}`}>
+                        {m.bio.split(/\n+/).map((l) => l.trim()).filter(Boolean).map((line, i) => (
+                          <p key={i}>{line}</p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
             <div className={`mx-auto max-w-4xl divide-y ${dark ? "divide-white/20" : "divide-gray-200"}`}>
               {b.items.map((m, k) => (
                 <div key={k} className="flex flex-col items-center gap-6 py-8 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:gap-10">
@@ -91,13 +120,20 @@ export function Blocks({ blocks, dark }: { blocks: PBlock[]; dark?: boolean }) {
                   )}
                   <div className="flex-1 text-center sm:text-left">
                     {m.role && <p className={`mb-1 text-sm font-semibold uppercase tracking-wider ${dark ? "text-white/70" : "text-cisma-blue"}`}>{m.role}</p>}
-                    <h4 className={`mb-3 text-2xl font-bold ${strong}`}>{m.name}</h4>
-                    {m.bio && <p className={`whitespace-pre-line text-[15px] leading-7 ${dark ? "text-white/80" : "text-gray-600"}`}>{m.bio}</p>}
+                    <h4 className={`mb-4 text-2xl font-bold md:text-3xl ${strong}`}>{m.name}</h4>
+                    {m.bio && (
+                      <div className={`space-y-4 text-base leading-8 md:text-[17px] ${dark ? "text-white/90" : "text-gray-700"}`}>
+                        {m.bio.split(/\n{2,}/).map((para, i) => (
+                          <p key={i} className="whitespace-pre-line">{para.trim()}</p>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
             </div>
           );
+        }
         else if (b.type === "people_grid")
           el = (
             <div className="flex flex-wrap justify-center gap-x-6 gap-y-10">
